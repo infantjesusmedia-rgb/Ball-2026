@@ -5,3 +5,6 @@ data/
 data-test/
 server-test.out
 server-test.err
+
+live.out
+live.err
