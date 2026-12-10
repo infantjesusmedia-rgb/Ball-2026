@@ -41,7 +41,9 @@ const nextKey = () => { if (!KEY_RING.length) return ""; keyIdx = (keyIdx + 1) %
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const supabaseFor = (key) => (SUPABASE_URL && key ? createClient(SUPABASE_URL, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null);
 const db = () => supabaseFor(nextKey() || process.env.SUPABASE_SERVICE_ROLE_KEY || "");
-const hasDb = () => !!(SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || KEY_RING.length));
+let useDb = !!(SUPABASE_URL && (process.env.SUPABASE_SERVICE_ROLE_KEY || KEY_RING.length));
+const hasDb = () => useDb;
+const dbErr = (e) => { const msg = String(e?.message || e); if (msg.includes('fetch failed') || msg.includes('ENOTFOUND') || msg.includes('ECONN') || msg.includes('getaddrinfo')) { useDb = false; console.error('Supabase unavailable, falling back to local storage.'); return true; } return false; };
 
 const mem = { cfg: { cap: 300, upi: process.env.UPI_ID || "yourname@upi", prices: { stag: 300, couple: 500 }, qrImg: "", ej: {} }, T: [] };
 if (!hasDb()) { fs.mkdirSync(DATA_DIR, { recursive: true }); if (fs.existsSync(FILE)) try { Object.assign(mem, JSON.parse(fs.readFileSync(FILE, "utf8"))); } catch {} }
@@ -85,57 +87,73 @@ const cleanTicket = (t) => ({
 
 async function getSettings() {
   if (!hasDb()) return cfgDefaults(mem.cfg);
-  const { data, error } = await db().from("settings").select("*").eq("id","main").maybeSingle();
-  if (error) throw error;
-  if (!data) { const cfg = cfgDefaults({}); await db().from("settings").insert({ id:"main", ...cfg, prices: cfg.prices, qr_img: cfg.qrImg, ej: cfg.ej }); return cfg; }
-  return cfgDefaults({ cap:data.cap, upi:data.upi, prices:data.prices, qrImg:data.qr_img, ej:data.ej });
+  try {
+    const { data, error } = await db().from("settings").select("*").eq("id","main").maybeSingle();
+    if (error) throw error;
+    if (!data) { const cfg = cfgDefaults({}); await db().from("settings").insert({ id:"main", ...cfg, prices: cfg.prices, qr_img: cfg.qrImg, ej: cfg.ej }); return cfg; }
+    return cfgDefaults({ cap:data.cap, upi:data.upi, prices:data.prices, qrImg:data.qr_img, ej:data.ej });
+  } catch (e) { if (dbErr(e)) return cfgDefaults(mem.cfg); throw e; }
 }
 async function saveSettings(cfg) {
   const c = cfgDefaults(cfg);
   if (!hasDb()) { mem.cfg = c; persistMem(); return c; }
-  const { error } = await db().from("settings").upsert({ id:"main", cap:c.cap, upi:c.upi, prices:c.prices, qr_img:c.qrImg, ej:c.ej, updated_at:new Date().toISOString() });
-  if (error) throw error;
-  return c;
+  try {
+    const { error } = await db().from("settings").upsert({ id:"main", cap:c.cap, upi:c.upi, prices:c.prices, qr_img:c.qrImg, ej:c.ej, updated_at:new Date().toISOString() });
+    if (error) throw error;
+    return c;
+  } catch (e) { if (dbErr(e)) { mem.cfg=c; persistMem(); return c; } throw e; }
 }
 async function listTickets() {
   if (!hasDb()) return mem.T.map(cleanTicket);
-  const { data, error } = await db().from("tickets").select("*").order("at", { ascending: true });
-  if (error) throw error;
-  return (data||[]).map(cleanTicket);
+  try {
+    const { data, error } = await db().from("tickets").select("*").order("at", { ascending: true });
+    if (error) throw error;
+    return (data||[]).map(cleanTicket);
+  } catch (e) { if (dbErr(e)) return mem.T.map(cleanTicket); throw e; }
 }
 async function getTicketByRefEmail(ref,email) {
   if (!hasDb()) return mem.T.find(t => t.ref.toLowerCase()===ref.toLowerCase() && t.email.toLowerCase()===email.toLowerCase()) || null;
-  const { data, error } = await db().from("tickets").select("*").ilike("ref", ref).ilike("email", email).maybeSingle();
-  if (error) throw error;
-  return data ? cleanTicket(data) : null;
+  try {
+    const { data, error } = await db().from("tickets").select("*").ilike("ref", ref).ilike("email", email).maybeSingle();
+    if (error) throw error;
+    return data ? cleanTicket(data) : null;
+  } catch (e) { if (dbErr(e)) return mem.T.find(t => t.ref.toLowerCase()===ref.toLowerCase() && t.email.toLowerCase()===email.toLowerCase()) || null; throw e; }
 }
 async function getTicketByRef(ref) {
   if (!hasDb()) return mem.T.find(t => t.ref.toLowerCase()===ref.toLowerCase()) || null;
-  const { data, error } = await db().from("tickets").select("*").ilike("ref", ref).maybeSingle();
-  if (error) throw error;
-  return data ? cleanTicket(data) : null;
+  try {
+    const { data, error } = await db().from("tickets").select("*").ilike("ref", ref).maybeSingle();
+    if (error) throw error;
+    return data ? cleanTicket(data) : null;
+  } catch (e) { if (dbErr(e)) return mem.T.find(t => t.ref.toLowerCase()===ref.toLowerCase()) || null; throw e; }
 }
 async function getTicketByToken(token) {
   if (!hasDb()) return mem.T.find(t => t.token === token) || null;
-  const { data, error } = await db().from("tickets").select("*").eq("token", token).maybeSingle();
-  if (error) throw error;
-  return data ? cleanTicket(data) : null;
+  try {
+    const { data, error } = await db().from("tickets").select("*").eq("token", token).maybeSingle();
+    if (error) throw error;
+    return data ? cleanTicket(data) : null;
+  } catch (e) { if (dbErr(e)) return mem.T.find(t => t.token === token) || null; throw e; }
 }
 async function insertTicket(t) {
   const row = cleanTicket(t);
   if (!hasDb()) { mem.T.push(row); persistMem(); return row; }
-  const { data, error } = await db().from("tickets").insert({
-    ref:row.ref, token:row.token, name:row.name, email:row.email, phone:row.phone, cat:row.cat, utr:row.utr,
-    shot:row.shot, status:row.status, pay:row.pay, at:row.at, sent:row.sent, emailed:row.emailed, qr_data:row.qr_data
-  }).select("*").single();
-  if (error) throw error;
-  return cleanTicket(data);
+  try {
+    const { data, error } = await db().from("tickets").insert({
+      ref:row.ref, token:row.token, name:row.name, email:row.email, phone:row.phone, cat:row.cat, utr:row.utr,
+      shot:row.shot, status:row.status, pay:row.pay, at:row.at, sent:row.sent, emailed:row.emailed, qr_data:row.qr_data
+    }).select("*").single();
+    if (error) throw error;
+    return cleanTicket(data);
+  } catch (e) { if (dbErr(e)) { mem.T.push(row); persistMem(); return row; } throw e; }
 }
 async function updateTicket(ref, patch) {
   if (!hasDb()) { const t = mem.T.find(x=>x.ref===ref); if(!t) return null; Object.assign(t, patch); persistMem(); return cleanTicket(t); }
-  const { data, error } = await db().from("tickets").update(patch).eq("ref", ref).select("*").maybeSingle();
-  if (error) throw error;
-  return data ? cleanTicket(data) : null;
+  try {
+    const { data, error } = await db().from("tickets").update(patch).eq("ref", ref).select("*").maybeSingle();
+    if (error) throw error;
+    return data ? cleanTicket(data) : null;
+  } catch (e) { if (dbErr(e)) { const t = mem.T.find(x=>x.ref===ref); if(!t) return null; Object.assign(t, patch); persistMem(); return cleanTicket(t); } throw e; }
 }
 async function nextRef() {
   const rows = await listTickets();
@@ -296,4 +314,5 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`EventPass running on http://localhost:${PORT} (${hasDb() ? "supabase" : "local file"})`));
 }
 module.exports = app;
+
 
