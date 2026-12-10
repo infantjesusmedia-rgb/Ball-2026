@@ -212,7 +212,7 @@ app.post("/api/find", limiter(20), async (req,res) => {
 });
 
 app.post("/api/login", limiter(10), (req,res) => {
-  if (!PIN || PIN.length < 6) return res.status(500).json({ error:"Staff PIN is not configured on the server." });
+  if (!PIN || PIN.length < 4) return res.status(500).json({ error:"Staff PIN is not configured on the server." });
   const pin = str(req.body?.pin, 100);
   if (!safeEq(pin, PIN)) return res.status(401).json({ error:"Wrong PIN. Try again." });
   cleanSessions();
@@ -296,3 +296,4 @@ if (require.main === module) {
   app.listen(PORT, () => console.log(`EventPass running on http://localhost:${PORT} (${hasDb() ? "supabase" : "local file"})`));
 }
 module.exports = app;
+
